@@ -66,11 +66,25 @@ let sure=false;$("clear").onclick=e=>{const b=e.target;if(!sure){sure=true;b.tex
 sure=false;b.textContent="Начать новую накладную";$("rows").textContent="";$("file").value=$("text").value=$("find").value="";$("out").hidden=true;store("priemka","[]");say("")};
 let size=+store("size")||20;const font=d=>{size=Math.min(28,Math.max(16,size+d));document.documentElement.style.fontSize=size+"px";store("size",size)};font(0);$("plus").onclick=()=>font(2);$("minus").onclick=()=>font(-2);
 const clean=n=>String(n).replace(/(^|\s)т\/м(?=\s|$)/gi,"$1Твердое мыло").replace(/(^|\s)ЛБ(?=\s|$)/g,"$1Лесной Бальзам").replace(/(^|\s)НК(?=\s|$)/g,"$1Невская косметика").trim();
+const brands=n=>n.replace(/(Лесной Бальзам|Невская косметика)/gi,"“$1”").replace(/(^|\s)([A-Z][A-Z'-]{2,})(?=\s|$)/g,(m,a,w)=>w==="SPF"?m:`${a}“${w[0]+w.slice(1).toLowerCase()}”`).replace(/(^|\s)(herbal|natura)(?=\s|$)/gi,(m,a,w)=>`${a}“${w[0].toUpperCase()+w.slice(1).toLowerCase()}”`);
+function parseLine(line){const code=(line.match(/(?<!\d)(\d{13}|\d{12}|\d{8})(?!\d)/)||[""])[0];
+let rest=line.replace(code," ").replace(/[|\[\]_]/g," ").replace(/\s+/g," ").trim();
+const tail=(rest.match(/(\s\d+([.,]\d+)?(\s?(шт|тг)\.?)?)+$/i)||[""])[0];
+const nums=(tail.match(/\d+([.,]\d+)?/g)||[]).map(num);let qty="",price="";
+for(let i=0;i+2<nums.length;i++)if(Math.abs(nums[i]*nums[i+1]-nums[i+2])<1){qty=nums[i];price=nums[i+1]}
+const name=rest.slice(0,rest.length-tail.length).replace(/^\d{1,3}[.)]?\s+/,"").trim();
+if((name.match(/[a-zа-яё]/gi)||[]).length<5||(!code&&!qty))return null;
+return{name:brands(clean(name)),barcode:code,qty,price}}
+async function photos(images){if(!window.Tesseract)await new Promise((ok,no)=>{const e=document.createElement("script");e.src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";e.onload=ok;e.onerror=()=>no(new Error("нет интернета"));document.head.append(e)});
+const w=await Tesseract.createWorker("rus+eng");let count=0;
+for(let i=0;i<images.length;i++){say(`Читаю фото ${i+1} из ${images.length}, это может занять минуту…`);
+const {data}=await w.recognize(images[i]);data.text.split("\n").map(parseLine).filter(Boolean).forEach(r=>{add(r);count++})}
+await w.terminate();return count}
 async function local(files,text){const books=[];for(const f of files){if(/\.(xlsx?|csv)$/i.test(f.name))books.push(/csv$/i.test(f.name)?XLSX.read(await f.text(),{type:"string",raw:true}):XLSX.read(await f.arrayBuffer()));else if(/\.txt$/i.test(f.name))text+="\n"+await f.text()}
 if(text.trim())books.push(XLSX.read(text,{type:"string",raw:true}));
 let count=0;for(const b of books)for(const sn of b.SheetNames){let c;for(const row of XLSX.utils.sheet_to_json(b.Sheets[sn],{header:1,defval:""})){const h=row.map(x=>String(x).toLowerCase());
 if(!c){const find=re=>h.findIndex(x=>re.test(x));const n=find(/наимен|назван|^товар/);const q=find(/кол/);if(n>=0&&q>=0)c={n,q,b:find(/штрих|номенкл/),p:find(/^цена/)};continue}
-const name=clean(row[c.n]),qty=num(row[c.q]);if(!name||!qty)continue;add({name,qty,barcode:c.b<0?"":String(row[c.b]).trim(),price:c.p<0?0:num(row[c.p])});count++}}
+const name=brands(clean(row[c.n])),qty=num(row[c.q]);if(!name||!qty)continue;add({name,qty,barcode:c.b<0?"":String(row[c.b]).trim(),price:c.p<0?0:num(row[c.p])});count++}}
 return count}
 $("go").onclick=async()=>{
 const st=$("status"),files=[...$("file").files];let text=$("text").value,images=[];
@@ -82,7 +96,7 @@ if(f.type.startsWith("image/"))images.push(f);
 else if(/\.xlsx?$/i.test(f.name)){const b=XLSX.read(await f.arrayBuffer());b.SheetNames.forEach(n=>text+="\n"+XLSX.utils.sheet_to_csv(b.Sheets[n],{rawNumbers:true}))}
 else text+="\n"+await f.text()}
 const sample=await ready;
-if(!sample){$("rows").textContent="";$("find").value="";const n=await local(files,$("text").value);if(n){calc();st.textContent=`Готово: ${n} товаров. Проверьте названия.`}else st.textContent="Здесь читаются только таблицы Excel или CSV с колонками «Наименование» и «Количество». Фото здесь не распознаются.";return}
+if(!sample){$("rows").textContent="";$("find").value="";let n=await local(files,$("text").value);const im=files.filter(f=>f.type.startsWith("image/"));if(im.length)n+=await photos(im);if(n){calc();st.textContent=`Готово: ${n} товаров. Проверьте названия.`}else st.textContent="Не удалось найти товары. Сфотографируйте ровно, крупно и при хорошем свете или загрузите Excel.";return}
 const lim=await sample.limits();
 if(images.length&&!lim.images){st.textContent="Фото здесь не поддерживаются. Загрузите Excel или вставьте текст.";return}
 const rows=[];
